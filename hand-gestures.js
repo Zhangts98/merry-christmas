@@ -36,29 +36,34 @@
     let circleSamples = [];
     let circleCooldown = -Infinity;
 
-    function detectCircle(points) {
+    function detectCircle(points, aspect = 1) {
       if (points.length < 12) return null;
       const elapsed = points[points.length - 1].time - points[0].time;
-      if (elapsed < 320 || elapsed > 2600) return null;
-      const center = points.reduce((sum, point) => ({ x: sum.x + point.x, y: sum.y + point.y }), { x: 0, y: 0 });
+      if (elapsed < 280 || elapsed > 4200) return null;
+      // x and y are normalized against different video dimensions. Work in
+      // video-pixel proportions so a round hand movement stays round on 4:3
+      // and widescreen camera feeds.
+      const scaleX = Number.isFinite(aspect) && aspect > .2 ? aspect : 1;
+      const measured = points.map((point) => ({ x: point.x * scaleX, y: point.y, time: point.time }));
+      const center = measured.reduce((sum, point) => ({ x: sum.x + point.x, y: sum.y + point.y }), { x: 0, y: 0 });
       center.x /= points.length;
       center.y /= points.length;
-      const radii = points.map((point) => Math.hypot(point.x - center.x, point.y - center.y));
+      const radii = measured.map((point) => Math.hypot(point.x - center.x, point.y - center.y));
       const radius = radii.reduce((sum, value) => sum + value, 0) / radii.length;
-      if (radius < .045 || radius > .34) return null;
+      if (radius < .035 || radius > .42) return null;
       const radialError = radii.reduce((sum, value) => sum + Math.abs(value - radius), 0) /
         radii.length / radius;
-      if (radialError > .34) return null;
-      const first = points[0], last = points[points.length - 1];
+      if (radialError > .44) return null;
+      const first = measured[0], last = measured[measured.length - 1];
       if (Math.hypot(last.x - first.x, last.y - first.y) > Math.max(.07, radius * .72)) return null;
       let clockwise = 0, counterClockwise = 0, pathLength = 0;
       const sectors = new Set();
-      for (let index = 0; index < points.length; index += 1) {
-        const point = points[index];
+      for (let index = 0; index < measured.length; index += 1) {
+        const point = measured[index];
         const angle = Math.atan2(point.y - center.y, point.x - center.x);
         sectors.add(Math.floor((angle + Math.PI) / (Math.PI / 4)) % 8);
         if (!index) continue;
-        const previousPoint = points[index - 1];
+        const previousPoint = measured[index - 1];
         const previousAngle = Math.atan2(previousPoint.y - center.y, previousPoint.x - center.x);
         let turn = angle - previousAngle;
         while (turn > Math.PI) turn -= Math.PI * 2;
@@ -69,7 +74,7 @@
       }
       const turn = Math.max(clockwise, counterClockwise);
       if (sectors.size < 6 || pathLength < Math.max(.2, radius * 3.2) || turn < Math.PI * 1.55) return null;
-      return { points: points.map(({ x, y }) => ({ x, y })), center, radius };
+      return { points: points.map(({ x, y }) => ({ x, y })), center: { x: center.x / scaleX, y: center.y }, radius };
     }
 
     return function track(hand, now, aspect = 1) {
@@ -108,9 +113,9 @@
           circleSamples = [];
         } else {
           circleSamples.push({ x: point.x, y: point.y, time: now });
-          circleSamples = circleSamples.filter((sample) => now - sample.time <= 2800);
+          circleSamples = circleSamples.filter((sample) => now - sample.time <= 4400);
           if (now - circleCooldown > 900) {
-            circle = detectCircle(circleSamples);
+            circle = detectCircle(circleSamples, aspect);
             if (circle) {
               circleCooldown = now;
               circleSamples = [];

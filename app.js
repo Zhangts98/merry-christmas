@@ -262,6 +262,12 @@
     const cursor = byId('hand-cursor');
     cursor.hidden = !active;
     if (scene) scene.setGestureInput(active ? point : null);
+    // Give the pointing pose immediate visual feedback. The circle detector
+    // still adds the full trail once a closed circle has been completed, while
+    // each stable fingertip frame starts a few flakes at the current location.
+    if (active && point.gesture === 'point-down' && scene && scene.snowAlongGesture) {
+      scene.snowAlongGesture([point]);
+    }
     if (active) {
       cursor.style.left = `${point.x * 100}%`;
       cursor.style.top = `${point.y * 100}%`;

@@ -146,7 +146,7 @@
       context.globalAlpha = 1;
     }
 
-    function drawStar(cx, cy, brightness) {
+    function drawStar(cx, cy, brightness, angle) {
       const y = cy - unit * 1.4;
       const radius = Math.max(8, unit * 0.058);
       context.globalAlpha = Math.min(1, 0.55 * brightness);
@@ -154,6 +154,9 @@
       context.globalAlpha = 1;
       context.save();
       context.translate(cx, y);
+      // The Canvas fallback has no depth axis, so yaw is represented by the
+      // star's visible face turning with the same tree rotation angle.
+      context.rotate(angle);
       const pulse = 1 + Math.sin(time * 1.3) * 0.05;
       context.scale(pulse, pulse);
       context.shadowColor = '#f2cf83';
@@ -284,7 +287,7 @@
       }
       context.globalAlpha = 1;
       context.globalCompositeOperation = 'source-over';
-      drawStar(cx, cy, brightness);
+      drawStar(cx, cy, brightness, angle);
       const positions = {};
       Object.entries(anchors).forEach(([id, point]) => {
         const projectedPoint = core.project({
@@ -317,16 +320,19 @@
         rotation += (targetRotation - rotation) * smoothing;
         leanX += (targetLeanX - leanX) * smoothing;
         leanY += (targetLeanY - leanY) * smoothing;
-        ripples.forEach((ripple) => { ripple.age += delta; });
-        meteors.forEach((meteor) => { meteor.age += delta; });
-        gestureSnowflakes.forEach((flake) => { flake.age += delta; });
-        ripples = ripples.filter((ripple) => ripple.age < 1.1);
-        meteors = meteors.filter((meteor) => meteor.age < 1.5);
-        gestureSnowflakes = gestureSnowflakes.filter((flake) => flake.age < flake.life);
       } else { rotation = targetRotation; }
+      // Short-lived responses still need to expire while the main scene is paused.
+      // The structural animation remains stopped, while ripples and particles keep
+      // a small independent clock so an interaction cannot leave them frozen.
+      ripples.forEach((ripple) => { ripple.age += delta; });
+      meteors.forEach((meteor) => { meteor.age += delta; });
+      gestureSnowflakes.forEach((flake) => { flake.age += delta; });
+      ripples = ripples.filter((ripple) => ripple.age < 1.1);
+      meteors = meteors.filter((meteor) => meteor.age < 1.5);
+      gestureSnowflakes = gestureSnowflakes.filter((flake) => flake.age < flake.life);
       drawSky(); drawTree();
       if (options.onExpansion) options.onExpansion(expansion);
-      if (!paused) requestRender();
+      if (!paused || ripples.length || meteors.length || gestureSnowflakes.length) requestRender();
     }
 
     function light(big) {
@@ -347,7 +353,7 @@
 
     function snowAlongGesture(points) {
       const clean = (points || []).filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
-      if (clean.length < 4) return;
+      if (!clean.length) return;
       const stride = Math.max(1, Math.floor(clean.length / 28));
       for (let index = 0; index < clean.length; index += stride) {
         const point = clean[index];

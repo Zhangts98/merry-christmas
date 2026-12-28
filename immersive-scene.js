@@ -439,18 +439,37 @@
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
       geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      const material = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-      star.add(new THREE.Mesh(geometry, material));
-      glow(star, 1.68, 0xffa329, .61).position.z = -.03;
-      glow(star, .78, 0xffde77, .42).position.z = .17;
+      const material = new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+        depthTest: false,
+        depthWrite: false,
+      });
+      const face = new THREE.Mesh(geometry, material);
+      face.renderOrder = 10;
+      star.add(face);
+      const aura = [
+        glow(star, 1.68, 0xffa329, .61),
+        glow(star, .78, 0xffde77, .42),
+      ];
+      aura[0].position.z = -.03;
+      aura[1].position.z = .17;
       for (const angle of [0, Math.PI / 2]) {
         const flare = glow(star, 1, 0xffec9a, .72);
         flare.position.z = .18;
         flare.scale.set(1.65, .036, 1);
         flare.material.rotation = angle;
+        aura.push(flare);
       }
+      aura.forEach((item) => {
+        item.material.depthTest = false;
+        item.renderOrder = 11;
+      });
       star.position.set(0, 2.19, 0);
-      world.add(star);
+      // The star is part of the tree, so it must inherit the same yaw and tilt
+      // as the branches while the scene rotates.
+      treeRig.add(star);
       disposable.push(geometry, material);
       return star;
     }
@@ -601,7 +620,8 @@
 
     function projectAnchors() {
       if (!onPositions || !anchors) return;
-      const positions = { top: screenPosition(particles.star.position) };
+      const starPosition = particles.star.getWorldPosition(new THREE.Vector3());
+      const positions = { top: screenPosition(starPosition) };
       Object.entries(anchors).forEach(([id, point]) => {
         const vector = new THREE.Vector3(point.x * 1.75, point.y * 1.7, point.z * 1.45);
         vector.x *= 1 + expansion * 2.2;
@@ -663,7 +683,8 @@
       frameId = 0;
       if (destroyed || document.hidden) return;
       if (previousTime && now - previousTime < 15 && !paused) { requestRender(); return; }
-      const delta = !paused && previousTime ? Math.min(.1, Math.max(0, (now - previousTime) / 1000)) : 0;
+      const elapsed = previousTime ? Math.min(.1, Math.max(0, (now - previousTime) / 1000)) : 0;
+      const delta = paused ? 0 : elapsed;
       previousTime = now;
       if (!paused) {
         time += delta;
@@ -685,11 +706,11 @@
       treeRig.rotation.y = rotation;
       const tilt = gestureInput && !occupied ? (gestureInput.y - .5) * .29 : 0;
       treeRig.rotation.x += (tilt - treeRig.rotation.x) * (paused ? 1 : 1 - Math.exp(-delta * 7));
-      treeRig.updateMatrixWorld(true);
-      treeShape.scale.set(1 + (orbitScale - 1) * blend, 1, 1 + (orbitScale - 1) * blend);
       particles.star.position.y = 2.19 - blend * .43;
       particles.star.rotation.y = Math.sin(time * .68) * .22;
       particles.star.scale.setScalar(1 + Math.sin(time * 1.76) * .042 + flash * .14);
+      treeRig.updateMatrixWorld(true);
+      treeShape.scale.set(1 + (orbitScale - 1) * blend, 1, 1 + (orbitScale - 1) * blend);
       garlands.forEach((ribbon, index) => {
         const unwind = THREE.MathUtils.smoothstep(expansion, index ? .04 : .13, index ? .89 : .98);
         ribbon.scale.copy(treeShape.scale);
@@ -737,10 +758,12 @@
         lastExpansionPercent = percent;
         options.onExpansion(expansion);
       }
-      updateEffects(delta);
+      // Short-lived responses still need to expire while the main scene is paused.
+      // Keeping their own clock avoids leaving a click ripple frozen forever.
+      updateEffects(paused ? elapsed : delta);
       renderer.render(world, camera);
       projectAnchors();
-      if (!paused) requestRender();
+      if (!paused || rippleEffects.length || meteorEffects.length || gestureSnowEffects.length) requestRender();
     }
 
     function requestRender() {
@@ -811,7 +834,7 @@
 
     function snowAlongGesture(points) {
       const clean = (points || []).filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
-      if (clean.length < 4) return;
+      if (!clean.length) return;
       const stride = Math.max(1, Math.floor(clean.length / 28));
       for (let index = 0; index < clean.length; index += stride) {
         const point = clean[index];
@@ -869,7 +892,7 @@
         effect.object.children.forEach((item) => { item.material.opacity = Math.max(0, 1 - effect.age / 1.6); });
         if (effect.age > 1.6) removeEffect(meteorEffects, effect);
       });
-      updateGestureSnow(paused ? 0 : delta);
+      updateGestureSnow(delta);
     }
 
     function nearestPhoto(x, y, gesture) {
